@@ -1,5 +1,7 @@
-import { geocodeAddress } from "./geoCodingService.js";
-import { fetchActivities } from './overpassService.js';
+// Ancien code (Nominatim + Overpass), gardé pour décision ultérieure :
+// import { geocodeAddress } from "./geoCodingService.js";
+// import { fetchActivities } from './overpassService.js';
+import { geocodeAddressGeoapify, fetchActivitiesGeoapify } from "./geoapifyService.js";
 import { saveActivitiesBatch } from "./activityService.js";
 import { findNearbyActivities } from "../models/activityModel.js";
 import { createSearchRecord, saveRecommendations } from "../models/searchModel.js";
@@ -7,10 +9,12 @@ import { mapActivityCategories } from "./categoryMappingService.js";
 import pool from "../db.js";
 
 export async function processSearch({ address, radius, visitorId, preferences }) {
-  const { latitude, longitude } = await geocodeAddress(address);
+  // Géocodage Geoapify (lance une erreur claire si l'adresse est introuvable)
+  const { latitude, longitude } = await geocodeAddressGeoapify(address);
   const radiusMeters = Number(radius);
 
-const rawElements = await fetchActivities(
+// Recherche des lieux avec Geoapify (au lieu d'Overpass)
+const rawElements = await fetchActivitiesGeoapify(
   latitude,
   longitude,
   radiusMeters,
