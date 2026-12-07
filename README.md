@@ -62,7 +62,7 @@ npm run migrate create nom_de_la_modification
 
 ```
 
-*Exemple :*
+_Exemple :_
 
 ```
 npm run migrate create ajout_table_activites
@@ -71,9 +71,9 @@ npm run migrate create ajout_table_activites
 
 Un nouveau fichier horodaté (ex: `1793104098392_ajout_table_activites.js`) apparaîtra dans le dossier `/migrations`. Il contient deux parties à compléter en JavaScript :
 
-* **`up`** : Le code pour appliquer la modification (ex: `pgm.createTable(...)`).
+- **`up`** : Le code pour appliquer la modification (ex: `pgm.createTable(...)`).
 
-* **`down`** : Le code pour annuler la modification en cas d'erreur (ex: `pgm.dropTable(...)`).
+- **`down`** : Le code pour annuler la modification en cas d'erreur (ex: `pgm.dropTable(...)`).
 
 Une fois votre fichier complété et sauvegardé, appliquez-le avec `npm run migrate up`.
 
@@ -85,8 +85,14 @@ Si vous avez fait une erreur dans votre migration et souhaitez revenir en arriè
 npm run migrate down
 
 ```
+
 SAE_S5-Backend/
 │
-├── migrations/        x    # Historique des modifications de la base de données
-│   └── 1793104098392_init.js
+├── migrations/ x # Historique des modifications de la base de données
+│ └── 1793104098392_init.js
+
+```
+
+dcknjcr"ecrrcr
+recer
 ```
