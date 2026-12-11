@@ -1,3 +1,22 @@
+import { CATEGORY_VALUES } from "./categoryMappingService.js";
+
+// Nos catégories -> catégories Geoapify (doc : apidocs.geoapify.com/docs/places)
+const GEOAPIFY_CATEGORIES = {
+  Culture: ["entertainment.museum", "entertainment.culture", "entertainment.cinema"],
+  Nature: ["leisure.park", "natural.forest", "beach"],
+  Loisirs: [
+    "entertainment.zoo", "entertainment.aquarium", "entertainment.theme_park",
+    "entertainment.escape_game", "entertainment.bowling_alley",
+    "adult.nightclub", "tourism.attraction"
+  ],
+  Sport: ["sport"],
+  Restauration: [
+    "catering.restaurant", "catering.cafe", "catering.bar",
+    "catering.pub", "catering.fast_food", "catering.ice_cream"
+  ]
+};
+
+
 export async function geocodeAddressGeoapify(address) {
   if (typeof address !== "string" || address.trim().length === 0) {
     const error = new Error("Veuillez saisir une adresse.");
