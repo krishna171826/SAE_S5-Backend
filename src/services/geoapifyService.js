@@ -1,6 +1,6 @@
 import { CATEGORY_VALUES } from "./categoryMappingService.js";
 
-// Nos catégories -> catégories Geoapify (doc : apidocs.geoapify.com/docs/places)
+
 const GEOAPIFY_CATEGORIES = {
   Culture: ["entertainment.museum", "entertainment.culture", "entertainment.cinema"],
   Nature: ["leisure.park", "natural.forest", "beach"],
