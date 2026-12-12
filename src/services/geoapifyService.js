@@ -1,6 +1,6 @@
 import { CATEGORY_VALUES } from "./categoryMappingService.js";
 
-// Nos catégories -> catégories Geoapify (doc : apidocs.geoapify.com/docs/places)
+
 const GEOAPIFY_CATEGORIES = {
   Culture: ["entertainment.museum", "entertainment.culture", "entertainment.cinema"],
   Nature: ["leisure.park", "natural.forest", "beach"],
@@ -16,6 +16,68 @@ const GEOAPIFY_CATEGORIES = {
   ]
 };
 
+export async function fetchActivitiesGeoapify(latitude, longitude, radius, categories = []) {
+  const selectedCategories =
+    Array.isArray(categories) && categories.length > 0
+      ? categories.filter(category => Object.hasOwn(GEOAPIFY_CATEGORIES, category))
+      : Object.keys(GEOAPIFY_CATEGORIES);
+  const categoriesToSearch = selectedCategories.length > 0
+    ? selectedCategories
+    : Object.keys(GEOAPIFY_CATEGORIES);
+  const apiKey = process.env.GEOAPIFY_API_KEY;
+
+  if (!apiKey) {
+    throw new Error("Clé API Geoapify manquante.");
+  }
+
+  const params = new URLSearchParams({
+    categories: [...new Set(categoriesToSearch.flatMap(category => GEOAPIFY_CATEGORIES[category]))].join(","),
+    filter: `circle:${longitude},${latitude},${radius}`,
+    bias: `proximity:${longitude},${latitude}`,
+    limit: "500",
+    apiKey
+  });
+  const url = `https://api.geoapify.com/v2/places?${params.toString()}`;
+
+  let response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  } catch {
+    throw new Error("Le service Geoapify ne répond pas.");
+  }
+
+  if (!response.ok) {
+    throw new Error(`Erreur Geoapify (${response.status}).`);
+  }
+
+  const data = await response.json();
+  if (!Array.isArray(data.features)) {
+    throw new Error("Réponse Geoapify invalide.");
+  }
+
+  const typeMap = { n: "node", w: "way", r: "relation" };
+  const activities = [];
+
+  for (const feature of data.features) {
+    const raw = feature?.properties?.datasource?.raw;
+    const type = typeMap[raw?.osm_type] || raw?.osm_type;
+
+    if (!raw?.osm_id || !["node", "way", "relation"].includes(type)) {
+      continue;
+    }
+
+    activities.push({
+      type,
+      id: Number(raw.osm_id),
+      lat: feature.properties.lat,
+      lon: feature.properties.lon,
+      tags: raw
+    });
+  }
+
+  console.log(`Geoapify : ${data.features.length} lieux reçus, ${activities.length} conservés`);
+  return activities;
+}
 
 export async function geocodeAddressGeoapify(address) {
   if (typeof address !== "string" || address.trim().length === 0) {
