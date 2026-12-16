@@ -1,5 +1,3 @@
-import { CATEGORY_VALUES } from "./categoryMappingService.js";
-
 
 const GEOAPIFY_CATEGORIES = {
   Culture: ["entertainment.museum", "entertainment.culture", "entertainment.cinema"],
@@ -16,57 +14,104 @@ const GEOAPIFY_CATEGORIES = {
   ]
 };
 
-export async function fetchActivitiesGeoapify(latitude, longitude, radius, categories = []) {
-  const selectedCategories =
-    Array.isArray(categories) && categories.length > 0
-      ? categories.filter(category => Object.hasOwn(GEOAPIFY_CATEGORIES, category))
-      : Object.keys(GEOAPIFY_CATEGORIES);
-  const categoriesToSearch = selectedCategories.length > 0
-    ? selectedCategories
-    : Object.keys(GEOAPIFY_CATEGORIES);
-  const apiKey = process.env.GEOAPIFY_API_KEY;
+// On met une erreur avec un code HTTP (le contrôleur l'envoie au front)
+function creerErreur(message, statusCode) {
+  const erreur = new Error(message);
+  erreur.statusCode = statusCode;
+  return erreur;
+}
 
-  if (!apiKey) {
-    throw new Error("Clé API Geoapify manquante.");
+// Envoie la requête à Geoapify et renvoie le JSON ou lance meme une erreur.
+async function appelerGeoapify(url) {
+  if (!process.env.GEOAPIFY_API_KEY) {
+    throw creerErreur("Clé API Geoapify manquante.", 500);
   }
-
-  const params = new URLSearchParams({
-    categories: [...new Set(categoriesToSearch.flatMap(category => GEOAPIFY_CATEGORIES[category]))].join(","),
-    filter: `circle:${longitude},${latitude},${radius}`,
-    bias: `proximity:${longitude},${latitude}`,
-    limit: "500",
-    apiKey
-  });
-  const url = `https://api.geoapify.com/v2/places?${params.toString()}`;
 
   let response;
   try {
     response = await fetch(url, { signal: AbortSignal.timeout(10000) });
   } catch {
-    throw new Error("Le service Geoapify ne répond pas.");
+    throw creerErreur("Le service Geoapify ne répond pas.", 502);
   }
 
   if (!response.ok) {
-    throw new Error(`Erreur Geoapify (${response.status}).`);
+    throw creerErreur(`Erreur Geoapify (${response.status}).`, 502);
   }
 
-  const data = await response.json();
+  return response.json();
+}
+
+// Adresse -> coordonnées GPS
+export async function geocodeAddressGeoapify(address) {
+  if (typeof address !== "string" || address.trim().length === 0) {
+    throw creerErreur("Veuillez saisir une adresse.", 400);
+  }
+
+  const adresse = address.trim();
+  const url =
+    `https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(adresse)}` +
+    `&limit=1&format=json&apiKey=${process.env.GEOAPIFY_API_KEY}`;
+
+  const data = await appelerGeoapify(url);
+
+  // Aucun résultat donc adresse introuvable
+  const resultat = data.results?.[0];
+  if (!resultat) {
+    throw creerErreur("Adresse introuvable. Veuillez vérifier votre saisie.", 404);
+  }
+
+  // Si la rue n'est pas trouvée, Geoapify peut renvoyer seulement la ville : on refuse ce résultat
+  const typesVille = ["city", "postcode", "county", "state", "country"];
+  const adresseAvecRue = adresse.split(/\s+/).length >= 3 || /\d/.test(adresse);
+  const confianceFaible = typeof resultat.rank?.confidence === "number" && resultat.rank.confidence < 0.5;
+
+  if ((adresseAvecRue && typesVille.includes(resultat.result_type)) || confianceFaible) {
+    throw creerErreur("Adresse introuvable. Veuillez vérifier votre saisie.", 404);
+  }
+
+  return {
+    latitude: Number(resultat.lat),
+    longitude: Number(resultat.lon)
+  };
+}
+
+// Lieux autour d'un point GPS, dans un rayon en mètres.
+// Renvoie des lieux au même format qu'Overpass ({ type, id, lat, lon, tags })
+// pour que l'enregistrement en base (saveActivitiesBatch) fonctionne sans changement.
+export async function fetchActivitiesGeoapify(latitude, longitude, radius, categories = []) {
+  // On doit Garder les catégories demandées qui existent
+  const choisies = categories.filter(c => Object.hasOwn(GEOAPIFY_CATEGORIES, c));
+  const aChercher = choisies.length > 0 ? choisies : Object.keys(GEOAPIFY_CATEGORIES);
+
+  // On traduit nos catégories en catégories Geoapify
+  const categoriesGeoapify = aChercher.flatMap(c => GEOAPIFY_CATEGORIES[c]);
+
+  // On construire l'URL 
+  const url =
+    `https://api.geoapify.com/v2/places?categories=${categoriesGeoapify.join(",")}` +
+    `&filter=circle:${longitude},${latitude},${radius}` +
+    `&bias=proximity:${longitude},${latitude}` +
+    `&limit=200&apiKey=${process.env.GEOAPIFY_API_KEY}`;
+
+  const data = await appelerGeoapify(url);
+
   if (!Array.isArray(data.features)) {
-    throw new Error("Réponse Geoapify invalide.");
+    throw creerErreur("Réponse Geoapify invalide.", 502);
   }
 
-  const typeMap = { n: "node", w: "way", r: "relation" };
-  const activities = [];
+  // 4. Remettre chaque lieu au format Overpass
+  const typesOsm = { n: "node", w: "way", r: "relation" };
+  const lieux = [];
 
   for (const feature of data.features) {
-    const raw = feature?.properties?.datasource?.raw;
-    const type = typeMap[raw?.osm_type] || raw?.osm_type;
+    // "raw" contient l'identifiant OSM et les tags OSM (name, tourism, fee...)
+    const raw = feature.properties?.datasource?.raw;
+    const type = typesOsm[raw?.osm_type];
 
-    if (!raw?.osm_id || !["node", "way", "relation"].includes(type)) {
-      continue;
-    }
+    // Sans identifiant OSM on ne peut pas enregistrer le lieu en base : on l'ignore
+    if (!raw?.osm_id || !type) continue;
 
-    activities.push({
+    lieux.push({
       type,
       id: Number(raw.osm_id),
       lat: feature.properties.lat,
@@ -75,74 +120,6 @@ export async function fetchActivitiesGeoapify(latitude, longitude, radius, categ
     });
   }
 
-  console.log(`Geoapify : ${data.features.length} lieux reçus, ${activities.length} conservés`);
-  return activities;
-}
-
-export async function geocodeAddressGeoapify(address) {
-  if (typeof address !== "string" || address.trim().length === 0) {
-    const error = new Error("Veuillez saisir une adresse.");
-    error.statusCode = 400;
-    throw error;
-  }
-
-  const trimmedAddress = address.trim();
-  const apiKey = process.env.GEOAPIFY_API_KEY;
-  if (!apiKey) {
-    const error = new Error("Clé API Geoapify manquante.");
-    error.statusCode = 500;
-    throw error;
-  }
-
-  const params = new URLSearchParams({
-    text: trimmedAddress,
-    limit: "1",
-    format: "json",
-    apiKey
-  });
-
-  const url = `https://api.geoapify.com/v1/geocode/search?${params.toString()}`;
-
-  let response;
-  try {
-    response = await fetch(url, {
-      signal: AbortSignal.timeout(10000)
-    });
-  } catch {
-    const error = new Error("Le service Geoapify ne répond pas.");
-    error.statusCode = 502;
-    throw error;
-  }
-
-  if (!response.ok) {
-    const error = new Error(`Erreur Geoapify (${response.status}).`);
-    error.statusCode = 502;
-    throw error;
-  }
-
-  const data = await response.json();
-
-  if (!Array.isArray(data.results) || data.results.length === 0) {
-    const error = new Error("Adresse introuvable. Veuillez vérifier votre saisie.");
-    error.statusCode = 404;
-    throw error;
-  }
-
-  const resultat = data.results[0];
-
-  // Rejeter si Geoapify s'est rabattu sur la ville/code postal ou a remplacé par une autre rue (confiance faible)
-  const fallbackTypes = ["city", "postcode", "county", "state", "country"];
-  const hasStreetInfo = trimmedAddress.split(/\s+/).length >= 3 || /\d/.test(trimmedAddress);
-  const lowConfidence = typeof resultat.rank?.confidence === "number" && resultat.rank.confidence < 0.5;
-
-  if ((hasStreetInfo && fallbackTypes.includes(resultat.result_type)) || lowConfidence) {
-    const error = new Error("Adresse introuvable. Veuillez vérifier votre saisie.");
-    error.statusCode = 404;
-    throw error;
-  }
-
-  return {
-    latitude: Number(resultat.lat),
-    longitude: Number(resultat.lon)
-  };
+  console.log(`Geoapify : ${lieux.length} lieux conservés sur ${data.features.length} reçus`);
+  return lieux;
 }
